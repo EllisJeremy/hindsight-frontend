@@ -14,6 +14,8 @@ namespace Hindsight.Playback
         static readonly int BaseColor = Shader.PropertyToID("_BaseColor");
         static readonly int ForwardParam = Animator.StringToHash("Forward");
         static readonly int StrafeParam = Animator.StringToHash("Strafe");
+        static readonly int LocomotionState = Animator.StringToHash("Locomotion");
+        static readonly int TackledState = Animator.StringToHash("Tackled");
         /// <summary>Seconds of play time for the blend parameters to catch up; the data is 10 Hz.</summary>
         const float MotionDamping = 0.15f;
 
@@ -32,13 +34,26 @@ namespace Hindsight.Playback
         [SerializeField] Animator animator;
         [Tooltip("Ground speed (yd/s) of the fastest clip in the blend tree. Faster than this, the clip plays faster.")]
         [SerializeField] float topClipSpeed = 7.5f;
+        [Tooltip("Length in seconds of the controller's Tackled clip (Fall Flat). 0 = no fall animation.")]
+        [SerializeField] float fallClipLength;
 
         MaterialPropertyBlock block;
+        Renderer[] renderers;
+        bool hiddenByCamera;
+        bool offCamera;
+        float fallSeconds = -1f;
 
         public PlayerInfo Info { get; private set; }
         public float EyeHeight => eyeHeight;
-        /// <summary>World position of a ball this player is carrying.</summary>
+        /// <summary>World position of a ball this player is carrying. (When they are tackled,
+        /// PlaybackController takes over and knocks it loose.)</summary>
         public Vector3 BallHoldPosition => transform.TransformPoint(ballHoldOffset);
+
+        /// <summary>Seconds the Tackled clip lasts; 0 when the prefab has none.</summary>
+        public float FallClipLength => animator != null ? fallClipLength : 0f;
+
+        /// <summary>True while the Tackled animation is showing.</summary>
+        public bool IsFallen => fallSeconds >= 0f;
 
         public void Setup(PlayerInfo info, TeamColors.Kit kit)
         {
@@ -48,7 +63,7 @@ namespace Hindsight.Playback
             Tint(trimRenderers, kit.Number);
             if (numberLabel != null)
             {
-                numberLabel.text = info.jerseyNumber > 0 ? info.jerseyNumber.ToString() : info.position;
+                numberLabel.text = info.OverheadLabel;
                 numberLabel.color = kit.Number;
             }
         }
@@ -64,18 +79,50 @@ namespace Hindsight.Playback
         /// <param name="rate">Playback speed; 0 while paused, which freezes the pose.</param>
         public void SetMotion(Vector2 velocity, float rate)
         {
-            if (animator == null) return;
+            if (animator == null || fallSeconds >= 0f) return;
             float dt = Time.deltaTime * rate;
             animator.SetFloat(StrafeParam, velocity.x, MotionDamping, dt);
             animator.SetFloat(ForwardParam, velocity.y, MotionDamping, dt);
             animator.speed = rate * Mathf.Max(1f, velocity.magnitude / Mathf.Max(topClipSpeed, 0.1f));
         }
 
+        /// <param name="seconds">Play time since the fall began; negative = on their feet. The pose is
+        /// set from this every frame rather than played forward, so scrubbing and slow motion match.</param>
+        public void SetFallen(float seconds)
+        {
+            if (animator == null || fallClipLength <= 0f) return;
+            if (seconds < 0f)
+            {
+                if (fallSeconds >= 0f) animator.Play(LocomotionState, 0, 0f); // scrubbed back before the tackle
+                fallSeconds = -1f;
+                return;
+            }
+            fallSeconds = seconds;
+            animator.speed = 0f;
+            animator.Play(TackledState, 0, Mathf.Clamp01(seconds / fallClipLength));
+        }
+
         /// <summary>Hide or show this player's meshes and number (e.g. for a first-person camera inside them).</summary>
         public void SetHidden(bool hidden)
         {
-            foreach (var r in GetComponentsInChildren<Renderer>(true))
-                r.enabled = !hidden;
+            hiddenByCamera = hidden;
+            ApplyVisibility();
+        }
+
+        /// <summary>False while the play has no sample of this player (video: off camera).</summary>
+        public void SetTracked(bool tracked)
+        {
+            if (offCamera == !tracked) return;
+            offCamera = !tracked;
+            ApplyVisibility();
+        }
+
+        void ApplyVisibility()
+        {
+            renderers ??= GetComponentsInChildren<Renderer>(true);
+            bool show = !hiddenByCamera && !offCamera;
+            foreach (var r in renderers)
+                if (r != null) r.enabled = show;
         }
 
         void Tint(Renderer[] renderers, Color color)

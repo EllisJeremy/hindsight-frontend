@@ -144,7 +144,7 @@ namespace Hindsight.UI
         string SuggestedHint()
         {
             int count = loader.Suggested.Count;
-            if (count == 0) return "The API has no suggested plays (see SUGGESTED_PATH in its README).";
+            if (count == 0) return loader.NoSuggestedMessage;
             if (loader.CurrentSuggestedId != null) return "Showing the model's suggested play (S)";
             string id = CurrentPlayId;
             return id != null && loader.HasSuggested(id)
@@ -209,6 +209,12 @@ namespace Hindsight.UI
             AddView("3rd person", 86f, CameraRig.View.ThirdPerson);
 
             AddDivider();
+            Control film = AddTextButton("Film", 52f, loader.ToggleFilm,
+                active: () => loader.Kind == PlayLoader.SourceKind.Video,
+                hint: () => loader.Kind == PlayLoader.SourceKind.Video
+                    ? "Back to the game's plays (F)"
+                    : "Plays tracked from game film by the backend's video pipeline (F)");
+            film.ActiveColor = UiStyle.Accent;
             AddTextButton("?", 30f, showShortcuts, hint: () => "Keyboard shortcuts (?)");
         }
 

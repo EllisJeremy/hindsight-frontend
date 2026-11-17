@@ -15,6 +15,7 @@ namespace Hindsight.UI
     ///   N or ]       next play       P or [   previous play
     ///   S            toggle the recorded play and the model's suggested version
     ///   G            next suggested play     Shift+G   previous suggested play
+    ///   F            switch between the game's plays and film clips
     ///   C            next camera: top-down > broadcast > first person > third person
     ///   Shift+C      previous camera
     ///   ?            keyboard shortcuts (ShortcutsModal handles this one)
@@ -33,6 +34,7 @@ namespace Hindsight.UI
             (new[] { "S" }, "Switch between the recorded and suggested play"),
             (new[] { "G" }, "Next suggested play"),
             (new[] { "Shift+G" }, "Previous suggested play"),
+            (new[] { "F" }, "Switch between the game's plays and film clips"),
             (new[] { "C" }, "Next camera"),
             (new[] { "Shift+C" }, "Previous camera"),
             (new[] { "?" }, "Show or hide these shortcuts"),
@@ -70,6 +72,7 @@ namespace Hindsight.UI
                 if (kb.pKey.wasPressedThisFrame || kb.leftBracketKey.wasPressedThisFrame) loader.Previous();
                 if (kb.sKey.wasPressedThisFrame) loader.ToggleSuggested();
                 if (kb.gKey.wasPressedThisFrame) loader.NextSuggested(kb.shiftKey.isPressed ? -1 : 1);
+                if (kb.fKey.wasPressedThisFrame) loader.ToggleFilm();
             }
 
             if (cameras != null && kb.cKey.wasPressedThisFrame)

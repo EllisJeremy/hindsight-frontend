@@ -7,12 +7,13 @@ namespace Hindsight.Data
     /// <summary>
     /// Owns the play list and loads plays by position in it. Raises PlayLoaded when a
     /// play is ready. Plays come from the backend API by default; StreamingAssets is an
-    /// offline fallback that reads the exporter's JSON directly.
+    /// offline fallback that reads the exporter's JSON directly; Video lists the clips the
+    /// backend tracked from game film. SwitchSource changes between them at runtime.
     /// </summary>
     public class PlayLoader : MonoBehaviour
     {
         // Backend is 0 so scenes saved before it existed (StreamingAssets was 0) switch to it.
-        public enum SourceKind { Backend, StreamingAssets }
+        public enum SourceKind { Backend, StreamingAssets, Video }
 
         /// <summary>The schemaVersion this client understands (see CLAUDE.md).</summary>
         public const int SchemaVersion = 1;
@@ -25,6 +26,12 @@ namespace Hindsight.Data
 
         public event Action<PlayData> PlayLoaded;
         public event Action<string> LoadFailed;
+        /// <summary>The play list was replaced (startup or SwitchSource).</summary>
+        public event Action IndexChanged;
+
+        public SourceKind Kind => source;
+        /// <summary>The source to go back to from Video (Backend unless the scene starts offline).</summary>
+        SourceKind gameSource;
 
         public PlayIndex Index => index;
         public IReadOnlyList<PlayIndexEntry> Plays => index?.plays ?? Array.Empty<PlayIndexEntry>();
@@ -43,42 +50,77 @@ namespace Hindsight.Data
         readonly List<SuggestedEntry> suggested = new();
         int requestVersion;
 
-        public IPlaySource Source => playSource ??= source == SourceKind.Backend
-            ? new ApiPlaySource(apiBaseUrl, gameId)
-            : WebPlaySource.StreamingAssets();
-
-        /// <summary>Fetch the play list, then load the first play.</summary>
-        public async Awaitable InitializeAsync()
+        public IPlaySource Source => playSource ??= source switch
         {
+            SourceKind.Backend => new ApiPlaySource(apiBaseUrl, gameId),
+            SourceKind.Video => new VideoPlaySource(apiBaseUrl),
+            _ => WebPlaySource.StreamingAssets(),
+        };
+
+        void Awake() => gameSource = source == SourceKind.Video ? SourceKind.Backend : source;
+
+        /// <summary>Between the game's plays and the film clips (F).</summary>
+        public void ToggleFilm() => _ = SwitchSourceAsync(source == SourceKind.Video ? gameSource : SourceKind.Video);
+
+        /// <summary>Replace the play list with another source's and load its first play.
+        /// The old index stays if the new one fails to load.</summary>
+        public async Awaitable SwitchSourceAsync(SourceKind kind)
+        {
+            if (kind == source && index != null) return;
+            SourceKind previous = source;
+            IPlaySource previousSource = playSource;
+            source = kind;
+            playSource = null;
+            if (!await InitializeAsync())
+            {
+                source = previous;
+                playSource = previousSource;
+            }
+        }
+
+        /// <summary>Fetch the play list, then load the first play. False if the list didn't load.</summary>
+        public async Awaitable<bool> InitializeAsync()
+        {
+            PlayIndex loaded;
+            int version = ++requestVersion;
+            IsLoading = true;
             try
             {
-                index = await Source.LoadIndexAsync();
+                loaded = await Source.LoadIndexAsync();
             }
             catch (Exception e)
             {
+                if (version == requestVersion) IsLoading = false;
                 Fail($"Could not load play index: {e.Message}");
-                return;
+                return false;
             }
+            if (version != requestVersion) return false; // superseded
+            IsLoading = false;
 
-            if (index == null || index.schemaVersion != SchemaVersion)
+            if (loaded == null || loaded.schemaVersion != SchemaVersion)
             {
-                Fail($"Play index has schemaVersion {index?.schemaVersion}, this client reads {SchemaVersion}.");
-                index = null;
-                return;
+                Fail($"Play index has schemaVersion {loaded?.schemaVersion}, this client reads {SchemaVersion}.");
+                return false;
             }
-            DropOtherGames();
-            if (Plays.Count == 0)
+            DropOtherGames(loaded);
+            if ((loaded.plays?.Length ?? 0) == 0)
             {
                 Fail("Play index is empty.");
-                return;
+                return false;
             }
+            index = loaded;
+            cache.Clear();
+            CurrentIndex = -1;
+            CurrentSuggestedId = null;
             await LoadSuggestedListAsync();
+            IndexChanged?.Invoke();
             await LoadAtAsync(0);
+            return true;
         }
 
         /// <summary>The API's default play folder lists video clips (game 999000001) inside this
         /// game's index; they would show up as an extra Q1 in the navigator.</summary>
-        void DropOtherGames()
+        static void DropOtherGames(PlayIndex index)
         {
             var kept = Array.FindAll(index.plays ?? Array.Empty<PlayIndexEntry>(), p => p.gameId == index.gameId);
             int dropped = (index.plays?.Length ?? 0) - kept.Length;
@@ -103,6 +145,10 @@ namespace Hindsight.Data
 
         public bool HasSuggested(string playId) => suggested.Exists(s => s.playId == playId);
 
+        public string NoSuggestedMessage => source == SourceKind.Video
+            ? "No film clip can be reviewed: the examples have no review endpoint. Run a clip on the backend first."
+            : "The API has no suggested plays (see SUGGESTED_PATH in its README).";
+
         public void Next() => _ = LoadAtAsync(Wrap(CurrentIndex + 1));
         public void Previous() => _ = LoadAtAsync(Wrap(CurrentIndex - 1));
 
@@ -120,7 +166,7 @@ namespace Hindsight.Data
                 _ = LoadSuggestedAsync(id);
             else
                 Fail(suggested.Count == 0
-                    ? "The API has no suggested plays (see SUGGESTED_PATH in its README)."
+                    ? NoSuggestedMessage
                     : $"No suggested version of {id} (the model only reviews pass plays). G browses the {suggested.Count} that exist.");
         }
 
@@ -129,7 +175,7 @@ namespace Hindsight.Data
         {
             if (suggested.Count == 0)
             {
-                Fail("The API has no suggested plays (see SUGGESTED_PATH in its README).");
+                Fail(NoSuggestedMessage);
                 return;
             }
             int at = CurrentSuggestedIndex;
@@ -155,7 +201,8 @@ namespace Hindsight.Data
             int i = IndexOf(playId);
             if (i >= 0) CurrentIndex = i;
             CurrentSuggestedId = playId;
-            await LoadAsync($"suggested:{playId}", $"suggested play {playId}", () => Source.LoadSuggestedAsync(playId));
+            string label = source == SourceKind.Video ? $"the model's review of {playId}" : $"suggested play {playId}";
+            await LoadAsync($"suggested:{playId}", label, () => Source.LoadSuggestedAsync(playId));
         }
 
         async Awaitable LoadAsync(string cacheKey, string label, Func<Awaitable<PlayData>> fetch)

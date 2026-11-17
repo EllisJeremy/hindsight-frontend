@@ -17,6 +17,8 @@ namespace Hindsight.EditorTools
     /// Clips are matched by file name (see Slots). Each is placed in a 2D blend tree at its own
     /// ground speed when the clip has root motion; "In Place" clips have none, so they get the
     /// default speeds below. Diagonal clips are mirrored for the other side.
+    /// Fall Flat.fbx (optional) becomes a separate one-shot "Tackled" state that PlayerView plays
+    /// on the ball carrier at the tackle.
     /// </summary>
     public static class AnimatedPlayerSetup
     {
@@ -45,6 +47,9 @@ namespace Hindsight.EditorTools
             ("Jog Forward Diagonal", new Vector2(2.5f, 2.5f), true),
             ("Jog Backward Diagonal", new Vector2(2.2f, -2.2f), true),
         };
+
+        /// <summary>Optional one-shot clip for the tackled ball carrier; not part of the blend tree.</summary>
+        const string FallClip = "Fall Flat";
 
         [MenuItem("Hindsight/Setup Animated Player")]
         public static void Setup()
@@ -91,7 +96,11 @@ namespace Hindsight.EditorTools
                 return null;
             }
 
-            GameObject prefab = BuildPrefab(modelPath, clips, out string report);
+            string fallPath = $"{AnimationsFolder}/{FallClip}.fbx";
+            AnimationClip fall = File.Exists(fallPath) ? ImportClip(fallPath, FallClip, loop: false) : null;
+            if (fall == null) Debug.LogWarning($"[Hindsight] No {fallPath}; tackled players won't fall.");
+
+            GameObject prefab = BuildPrefab(modelPath, clips, fall, out string report);
             if (prefab == null) return null;
             Debug.Log($"[Hindsight] Animated player ready ({PrefabPath}).\n{report}");
             return prefab.GetComponent<PlayerView>();
@@ -126,7 +135,7 @@ namespace Hindsight.EditorTools
         /// <summary>Humanoid, looping, body facing kept on the root. Root motion is extracted rather
         /// than baked, so a clip that runs forward reports its speed and still stays in place
         /// (the tracking data moves the player, not the animation).</summary>
-        static AnimationClip ImportClip(string path, string clipName)
+        static AnimationClip ImportClip(string path, string clipName, bool loop = true)
         {
             var importer = (ModelImporter)AssetImporter.GetAtPath(path);
             importer.animationType = ModelImporterAnimationType.Human;
@@ -144,8 +153,9 @@ namespace Hindsight.EditorTools
             }
             ModelImporterClipAnimation take = takes[0];
             take.name = clipName;
-            take.loopTime = true;
-            take.lockRootRotation = false;
+            take.loopTime = loop;
+            // A one-shot (the fall) keeps its turning in the pose; locomotion leaves facing to the data.
+            take.lockRootRotation = !loop;
             take.lockRootHeightY = true;
             take.lockRootPositionXZ = false;
             take.keepOriginalOrientation = true;
@@ -159,7 +169,7 @@ namespace Hindsight.EditorTools
         }
 
         static GameObject BuildPrefab(string modelPath, List<(AnimationClip clip, Vector2 fallback, bool mirror)> clips,
-            out string report)
+            AnimationClip fall, out string report)
         {
             report = "";
             HindsightSetup.EnsureFolder("Assets/Prefabs");
@@ -205,7 +215,7 @@ namespace Hindsight.EditorTools
             // Humanoid root motion is normalized to hip height, so hip height in yards converts it.
             Transform hips = animator.GetBoneTransform(HumanBodyBones.Hips);
             float hipHeight = hips != null && hips.position.y > 0.1f ? hips.position.y : PlayerHeight * 0.53f;
-            AnimatorController controller = BuildController(clips, hipHeight, out float topSpeed, out string speeds);
+            AnimatorController controller = BuildController(clips, fall, hipHeight, out float topSpeed, out string speeds);
             animator.runtimeAnimatorController = controller;
             report += speeds;
 
@@ -217,6 +227,7 @@ namespace Hindsight.EditorTools
             so.FindProperty("eyeHeight").floatValue = PlayerHeight * 0.92f;
             so.FindProperty("animator").objectReferenceValue = animator;
             so.FindProperty("topClipSpeed").floatValue = topSpeed;
+            so.FindProperty("fallClipLength").floatValue = fall != null ? fall.length : 0f;
             so.ApplyModifiedPropertiesWithoutUndo();
 
             int triangles = model.GetComponentsInChildren<SkinnedMeshRenderer>(true).Sum(r => Triangles(r.sharedMesh))
@@ -251,7 +262,7 @@ namespace Hindsight.EditorTools
         }
 
         static AnimatorController BuildController(List<(AnimationClip clip, Vector2 fallback, bool mirror)> clips,
-            float hipHeight, out float topSpeed, out string report)
+            AnimationClip fall, float hipHeight, out float topSpeed, out string report)
         {
             AssetDatabase.DeleteAsset(ControllerPath);
             var controller = AnimatorController.CreateAnimatorControllerAtPath(ControllerPath);
@@ -277,6 +288,14 @@ namespace Hindsight.EditorTools
                 topSpeed = Mathf.Max(topSpeed, at.magnitude);
             }
             tree.children = children.ToArray();
+
+            // No transitions: PlayerView jumps into it at the tackle and sets its time every frame.
+            if (fall != null)
+            {
+                AnimatorState tackled = controller.layers[0].stateMachine.AddState("Tackled");
+                tackled.motion = fall;
+                lines.Add($"  Tackled: {fall.name}, {fall.length:0.00} s, plays on the ball carrier at the tackle");
+            }
             AssetDatabase.SaveAssets();
 
             report = "Blend tree (x = right, y = forward):\n" + string.Join("\n", lines) + "\n";

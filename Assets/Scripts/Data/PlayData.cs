@@ -21,7 +21,8 @@ namespace Hindsight.Data
         /// <summary>1-based drive within the game (derived from possession changes).</summary>
         public int driveNumber;
         public int down;
-        public int yardsToGo;
+        /// <summary>A float because the video pipeline writes 10.0; it's only ever displayed.</summary>
+        public float yardsToGo;
         public string possessionTeam;
         public string defensiveTeam;
         /// <summary>Normalized field x of the line of scrimmage (offense moves toward +x).</summary>
@@ -45,6 +46,38 @@ namespace Hindsight.Data
         /// <summary>The recorded play's description (description holds the model's reason).</summary>
         public string realPlayDescription;
         public Recommendation recommendation;
+
+        // Only on plays tracked from video (GET /video/clips/{name}/tracking). JsonUtility fills
+        // a missing object with defaults, so check IsFilm rather than trackingQuality != null.
+        /// <summary>The clip's name in the video API; set by VideoPlaySource.</summary>
+        public string clipName;
+        /// <summary>False until the clip has what the model needs (a reviewed pass, a full formation).</summary>
+        public bool analysisReady;
+        /// <summary>Why the model can't review this clip yet, in plain English.</summary>
+        public string[] analysisBlockers;
+        public TrackingQuality trackingQuality;
+        /// <summary>The model's caveats on a film review (POST /video/clips/{name}/review).</summary>
+        public string[] reviewNotes;
+
+        /// <summary>True for a play estimated from video rather than recorded by NGS. Players and
+        /// the ball can be missing from frames (off camera); the timeline hides them there.</summary>
+        public bool IsFilm => !string.IsNullOrEmpty(clipName) || (trackingQuality != null && trackingQuality.rosterSize > 0);
+    }
+
+    /// <summary>How much of a video-tracked play was actually seen.</summary>
+    [Serializable]
+    public class TrackingQuality
+    {
+        public int rosterSize;
+        public float meanObservedPlayers;
+        public int ballFrames;
+        public int totalFrames;
+        /// <summary>True when the throw and catch were reviewed from film by a person.</summary>
+        public bool assisted;
+        public string identity;
+        public string[] notes;
+        public string[] missingAtThrow;
+        public string[] missingAtArrival;
     }
 
     /// <summary>The model's verdict on a suggested play.</summary>
@@ -91,9 +124,15 @@ namespace Hindsight.Data
         public string position;
         /// <summary>"offense" or "defense".</summary>
         public string side;
+        /// <summary>Video plays only: the tracker's ID (p00..p21), as Hassan's review files use.</summary>
+        public string trackId;
 
-        /// <summary>"#17", or the position when the source has no jersey numbers (suggested plays).</summary>
-        public string NumberLabel => jerseyNumber > 0 ? $"#{jerseyNumber}" : position;
+        /// <summary>"#17", else the position (suggested plays), else the name (video plays have
+        /// neither numbers nor positions; their name is the tracker ID).</summary>
+        public string NumberLabel => jerseyNumber > 0 ? $"#{jerseyNumber}" : !string.IsNullOrEmpty(position) ? position : name;
+
+        /// <summary>The text floating over the player: the bare number, or NumberLabel without one.</summary>
+        public string OverheadLabel => jerseyNumber > 0 ? jerseyNumber.ToString() : NumberLabel;
     }
 
     [Serializable]
@@ -104,6 +143,9 @@ namespace Hindsight.Data
         public string frameType;
         /// <summary>Tracking event tagged on this frame (e.g. ball_snap, pass_forward), or null.</summary>
         public string @event;
+        /// <summary>Every event on this frame (video plays can have two, e.g. pass_arrived and
+        /// pass_outcome_caught); @event is the first.</summary>
+        public string[] events;
         public BallState ball;
         public PlayerState[] players;
     }
@@ -128,6 +170,10 @@ namespace Hindsight.Data
         public float x;
         public float y;
         public float s;
+        /// <summary>Video plays only: detected, carrier, coasted or interpolated. Empty on NGS data.</summary>
+        public string dataOrigin;
+        /// <summary>Video plays only: who has the ball on this frame, when known; 0 otherwise.</summary>
+        public long carrierNflId;
     }
 
     /// <summary>A game's plays in order (index.json / GET /plays).</summary>

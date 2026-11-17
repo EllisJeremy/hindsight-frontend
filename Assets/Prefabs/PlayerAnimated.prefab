@@ -54,6 +54,7 @@ MonoBehaviour:
   ballHoldOffset: {x: 0.22, y: 1.15, z: 0.22}
   animator: {fileID: 7275406385099982302}
   topClipSpeed: 7.5
+  fallClipLength: 2.5333335
 --- !u!1 &492359254501501595
 GameObject:
   m_ObjectHideFlags: 0

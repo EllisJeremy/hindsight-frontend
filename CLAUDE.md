@@ -17,7 +17,7 @@ Assets/StreamingAssets/plays/  index.json + {gameId}_{playId}.json
 Assets/Scripts/
   HindsightApp.cs              composition root, the only scene object
   Data/      PlayData (JSON DTOs), IPlaySource, ApiPlaySource (backend), WebPlaySource
-             (StreamingAssets), PlayLoader
+             (StreamingAssets), VideoPlaySource (backend /video: film clips), PlayLoader
   Playback/  PlaybackController, PlayTimeline (sampling), ThrowArc, PlayerView, BallView, TeamColors
   Field/     FieldBuilder (field mesh, lines, hashes, TMP yard numbers, LOS / first down markers)
   Cameras/   CameraRig (top-down, broadcast, first person, third person)
@@ -35,8 +35,9 @@ Assets/Art/GoalPost/           GoalPost.fbx + Textures/ (converted from a Blende
                                NFL size: uprights 18'6" apart, crossbar 10 ft, tops 45 ft)
 Assets/Art/Players/Models/     rigged humanoid player model (.fbx + textures; first .fbx is used)
 Assets/Art/Players/Animations/ Mixamo clips: Idle, Walking, Walking Backwards, Jogging, Fast Run,
-                               Jog Backward, Jog Forward Diagonal, Jog Backward Diagonal (.fbx,
-                               matched by file name; download "Without Skin")
+                               Jog Backward, Jog Forward Diagonal, Jog Backward Diagonal, and
+                               Fall Flat for tackles (.fbx, matched by file name; download
+                               "Without Skin")
 Assets/Prefabs/                PlayerAnimated.prefab, BallModel.prefab, GoalPost.prefab (generated from the
                                models above; rebuild with the menu items, don't hand-edit)
 ```
@@ -66,20 +67,21 @@ Player and ball models (each menu item rebuilds its prefab and points `Hindsight
   toward -x). Optional: `FieldBuilder` puts one on each end line (x 0 and 120, base outside the
   field) when `HindsightApp.goalPostPrefab` is set.
 
-`PlayLoader` settings: **Source** (Backend or StreamingAssets), **Api Base Url** (default
+`PlayLoader` settings: **Source** (Backend, StreamingAssets or Video), **Api Base Url** (default
 `http://localhost:8000`), **Game Id** (0 = first game from `GET /games`). Load errors, including
 "is the API running?", show in the HUD status line.
 
 Controls: Space play/pause, Left/Right step a frame, 1-4 speed (0.25/0.5/1/2x), R restart,
 N/] next play, P/[ previous play, S toggle the model's suggested version of the play,
-G next suggested play (Shift+G previous), C next camera (Shift+C previous), ? shortcuts.
+G next suggested play (Shift+G previous), F game plays / film clips, C next camera
+(Shift+C previous), ? shortcuts.
 Keys are not shown on screen: ? (or the bar's ? button) opens a dialog listing them, built
 from `PlaybackInput.Shortcuts`, so add new keys there too.
 
 Control bar (above the navigator): the same controls as buttons, so the app is usable with the
 mouse alone: icon buttons for previous play / restart / step / play-pause / step / next play,
 speed, a scrubber (drag pauses; on a suggested play a gold tick marks where the prediction
-starts), Real / Suggested with < > to browse suggested plays, the four camera views, and ?.
+starts), Real / Suggested with < > to browse suggested plays, the four camera views, Film, and ?.
 Buttons read their state from the playback, loader and camera rig every frame, so keys and
 clicks never disagree. Hovering a button shows what it does and its key in the status line.
 When the current play has no suggested version, Suggested is disabled; < > still browse.
@@ -99,6 +101,28 @@ the snap and ends when the ball arrives. Most say `target_was_reasonable` (the g
 the one who was thrown to); `consider_alternative` plays show a different receiver. To develop
 without real data, start the API with `SUGGESTED_PATH=tests/fixtures_suggested.jsonl`.
 
+Film clips (F, or the Film button; `VideoPlaySource`): plays the backend tracked from game footage
+(footballcapstone `apps/api/api/video.py`, `docs/video-analysis-api.md`; on the `carrier-ball`
+branch until merged). The list is `GET /video/clips` (those with `hasTrack`) plus
+`GET /video/examples` (checked examples, which work on a fresh checkout); each loads from
+`/video/clips/{name}/tracking` or `/video/examples/{name}/tracking` as ordinary play JSON. S runs
+the model, `POST /video/clips/{name}/review`, and shows its `forecast` as the suggested play; the
+review's `recommendation.evidence` is mapped onto our `Recommendation` (targeted vs best
+alternative receiver). The review only exists for clips the backend has run, and returns 422
+with `analysisBlockers` until a person has reviewed the clip's formation and pass; the header
+shows those blockers. Video plays differ from NGS ones:
+- Players are missing from frames when off camera, and the ball when nobody knows where it is.
+  `PlayTimeline.PlayerVisible` / `BallVisible` hide them there (nearest frame), and positions are
+  never interpolated across a gap, so nobody slides to where they reappear. NGS plays always
+  have everyone, so nothing changes for them.
+- `ball.carrierNflId` says who has the ball; when any frame has it, `PlayTimeline` uses it
+  instead of the distance heuristic. `ball.dataOrigin` (detected / carrier / coasted /
+  interpolated) is shown in the status line with the on-camera count.
+- No jersey numbers or positions: players are labeled with their tracker ID (p00..p21), the
+  same IDs Hassan's review files use. No home team: `VideoPlaySource` makes the defense the
+  home side so one team wears color and the other white.
+- IDs are synthetic (game 999000001). Positions are estimates; the header says so.
+
 Cameras cycle top-down > broadcast > first person > third person. The two follow views
 ride the ball carrier by default and chase the ball while it is in the air or loose; the
 dropdown at the top right (shown only in those views) pins them to one player instead. The
@@ -106,11 +130,32 @@ choice carries over to the next play if that player is in it, else it resets to 
 First person looks along the body orientation `o` (the data has no gaze) and hides the
 ridden player's own mesh.
 
+Incomplete passes (`passResult` "I"): from the arrival event (`PlayTimeline.DeadBallIndex`) the
+ball stays where it arrived, drops from carry height with one small bounce, lies level, and nobody
+can pick it up. The tracked ball keeps moving 2-12 yd after arrival on BUF @ LA (someone collects
+it), which is why it is ignored from there.
+
+Tackles: on a play with a `tackle` or `qb_sack` event, the ball carrier at that frame
+(`PlayTimeline.TackledPlayer`) plays the controller's Tackled state (Fall Flat.fbx, optional),
+starting `PlaybackController.fallLeadSeconds` (0.5) before the event so they hit the turf about
+when the data says they were down. `PlayerView.SetFallen` sets the clip's time from the frame
+every update, so scrubbing back stands them up. Their facing is frozen from the start of the fall
+(the tracked `o` drifts in the pile), and playback runs past the last frame until the fall ends.
+The ball (`PlaybackController.TackleBall`) goes from their hands to the turf about a yard ahead
+of them by the tackle event, then rolls `tackleRollYards` (1.2) out to the side, slowing to a stop.
+
 Ball carrier (`PlayTimeline.CarrierAt`): the data has no carrier column, so it is inferred.
 Nearest offensive player within 1.5 yd of the ball, kept while within 1 yd; nobody between
 `pass_forward` and the pass arrival; defenders only after the throw on an interception; a
 new carrier must hold for 3 frames. On the BUF @ LA game this finds the receiver on 49 of
 50 completions. Fumbles to the defense and odd ball samples fall back to following the ball.
+On completions and interceptions the catch is decided once (`PlayTimeline.FindCatch`): the
+eligible player closest to the ball from `pass_arrived` to just after the outcome event caught it,
+at the first frame the ball is within 1.5 yd of them, and keeps it until the play ends or a fumble
+or lateral. The throw's arc is stretched to that frame, since `pass_arrived` can fire with the ball
+still yards short (first play, 2022090800_56: 3.9 yd short, and after the catch the tracked ball
+sits 2.5-4 yd off Diggs, which the distance guess alone dropped). Found a catcher on all 55 of
+BUF @ LA's completions and interceptions.
 
 Play navigator (bottom bar, fixed width): quarters > drives > plays. Only the quarter and drive
 containing the current play are open; opening one takes width from its collapsed siblings.
@@ -240,8 +285,10 @@ Suggested plays (`GET /plays/{id}/suggested`) are the same shape plus, at the to
 Notes for producers (exporter or backend):
 - Must be deserializable by Unity `JsonUtility`: no top-level arrays, no dictionaries,
   field names exactly as above. Numbers are rounded to 2 decimals.
-- Every frame should contain every player in `players`; the client holds the last known
-  sample if one is missing. Players are matched by `nflId`, not array position.
+- Every frame should contain every player in `players`; a player missing from a frame is hidden
+  there (video plays rely on this). Players are matched by `nflId`, not array position.
+- A frame with no ball hides it. (JsonUtility reads a missing ball as (0, 0), which is how the
+  client tells.)
 - Bump `schemaVersion` on breaking changes. The client rejects any version other than
   `PlayLoader.SchemaVersion`.
 

@@ -55,6 +55,11 @@ namespace Hindsight.UI
                 header.text = SuggestedHeader(timeline);
                 return;
             }
+            if (p.IsFilm)
+            {
+                header.text = FilmHeader(p);
+                return;
+            }
             string matchup = p.possessionTeam == p.homeTeam
                 ? $"{p.visitorTeam} @ <b>{p.homeTeam}</b>"
                 : $"<b>{p.visitorTeam}</b> @ {p.homeTeam}";
@@ -63,6 +68,24 @@ namespace Hindsight.UI
                 $"<size=80%>drive {p.driveNumber}, play {loader.CurrentIndex + 1}/{loader.Plays.Count}</size>\n" +
                 $"<size=80%>{p.description}</size>";
         }
+
+        // A clip from game film: no quarter, clock or down, and the positions are estimates.
+        string FilmHeader(PlayData p)
+        {
+            string situation = p.yardsToGo > 0 ? $"& {p.yardsToGo}   " : "";
+            string next = p.analysisReady
+                ? "Press S for the model's review."
+                : p.analysisBlockers is { Length: > 0 } b
+                    ? $"Not ready for the model: {string.Join("; ", b)}"
+                    : "Not ready for the model yet.";
+            return
+                $"<color={FilmColor}><b>FILM</b></color> {p.description}   " +
+                $"<b>{p.possessionTeam}</b> vs {p.defensiveTeam}   {situation}" +
+                $"<size=80%>clip {loader.CurrentIndex + 1}/{loader.Plays.Count}</size>\n" +
+                $"<size=80%>Estimated from video, not recorded{(p.trackingQuality?.assisted == true ? "; throw and catch marked by hand" : "")}. {next}</size>";
+        }
+
+        const string FilmColor = "#7FC8FF";
 
         // The suggested play's source has no teams, quarter, clock or drive, so the header shows
         // the model's verdict instead: who it would have thrown to, and why.
@@ -80,10 +103,12 @@ namespace Hindsight.UI
                       $"not {PlayerName(t, rec.targetedNflId)}" +
                       (rec.separationAdvantageYards > 0 ? $" (+{rec.separationAdvantageYards:0.0} yd open)   " : "   ");
             }
+            string name = p.IsFilm ? $"<color={FilmColor}>FILM</color> {p.realPlayDescription}" : $"{p.gameId}_{p.playId}";
+            string caveat = p.IsFilm && !string.IsNullOrEmpty(rec?.caveat) ? $" <color=#FFFFFF99>({rec.caveat})</color>" : "";
             return
-                $"<color={RecommendedColor}><b>SUGGESTED</b></color> {p.gameId}_{p.playId}   {situation}{verdict}" +
+                $"<color={RecommendedColor}><b>SUGGESTED</b></color> {name}   {situation}{verdict}" +
                 $"<size=80%>suggested {loader.CurrentSuggestedIndex + 1}/{loader.Suggested.Count}</size>\n" +
-                $"<size=80%>{rec?.reason ?? p.description}</size>";
+                $"<size=80%>{rec?.reason ?? p.description}{caveat}</size>";
         }
 
         static string PlayerName(PlayTimeline t, long nflId)
@@ -117,6 +142,7 @@ namespace Hindsight.UI
                 $"   {(frame - t.SnapIndex) / t.FrameRate:+0.0;-0.0}s from snap" +
                 (evt != null ? $"   {evt}" : "") + "</color>" +
                 SourceLabel(t, frame) +
+                FilmLabel(t, frame) +
                 (loader.IsLoading ? "   loading..." : "") +
                 (cameras != null && cameras.IsFollowView ? $"   <color=#FFFFFFAA>{CameraLabel(t, frame)}</color>" : "") +
                 (hoverText != null ? $"\n<size=75%><color=#FFFFFF99>{hoverText}</color></size>" : "");
@@ -153,6 +179,17 @@ namespace Hindsight.UI
             return t.FrameIdAt(frame) >= p.simulationStartFrameId
                 ? $"   <color={RecommendedColor}>MODEL PREDICTION</color>"
                 : "   RECORDED";
+        }
+
+        /// <summary>On a film clip, how much of the field the camera saw at this frame.</summary>
+        static string FilmLabel(PlayTimeline t, float frame)
+        {
+            if (!t.Play.IsFilm) return "";
+            int f = Mathf.Clamp(Mathf.RoundToInt(frame), 0, t.FrameCount - 1);
+            BallState ball = t.Play.frames[f].ball;
+            string ballText = !t.BallVisible(frame) ? "ball not seen"
+                : string.IsNullOrEmpty(ball?.dataOrigin) ? "ball" : $"ball: {ball.dataOrigin}";
+            return $"   <color={FilmColor}>{t.VisiblePlayers(frame)}/{t.Players.Length} on camera, {ballText}</color>";
         }
 
         static string Ordinal(int n) => n switch { 1 => "1st", 2 => "2nd", 3 => "3rd", _ => $"{n}th" };
