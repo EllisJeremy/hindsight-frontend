@@ -21,6 +21,7 @@ namespace Hindsight
         [SerializeField] BallView ballPrefab;
         [Tooltip("Optional: placed on both end lines.")]
         [SerializeField] GameObject goalPostPrefab;
+        [SerializeField] GameObject stadiumPrefab;
 
         PlayLoader loader;
         PlaybackController playback;
@@ -41,6 +42,9 @@ namespace Hindsight
             field = GetComponent<FieldBuilder>();
             cameras = GetComponent<CameraRig>();
 
+            Application.targetFrameRate=60;
+            if(stadiumPrefab!=null)Instantiate(stadiumPrefab,transform);
+
             field.Build(unlitMaterial, goalPostPrefab);
             cameras.Build(playback);
             playback.Configure(playerPrefab, ballPrefab);
@@ -53,7 +57,9 @@ namespace Hindsight
         async void Start()
         {
             if (!enabled) return;
-            await loader.InitializeAsync();
+            var runtime=GetComponent<DesktopRuntime>()??gameObject.AddComponent<DesktopRuntime>();
+            if(await runtime.EnsureAsync(loader.ApiBaseUrl))
+                if(loader.Index==null&&!loader.IsLoading)await loader.SwitchSourceAsync(PlayLoader.SourceKind.Video);
         }
 
         void OnDestroy()
@@ -63,9 +69,12 @@ namespace Hindsight
 
         void OnPlayLoaded(PlayData play)
         {
+            if (play == null) { playback.Clear(); field.SetMarkers(0,0); return; }
             playback.SetPlay(play);
+            if(FindAnyObjectByType<ReviewWorkspace>()?.IsNavigationOpen==true)playback.Scrub(playback.CurrentFrame);
             field.SetMarkers(play.lineOfScrimmage, play.firstDownLine);
             cameras.SetTarget(playback.Ball.transform);
+
         }
     }
 }

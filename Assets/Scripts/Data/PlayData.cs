@@ -34,6 +34,12 @@ namespace Hindsight.Data
         /// <summary>Tracking samples per second (10 for NGS data).</summary>
         public int frameRate;
         public int snapFrameId;
+        /// <summary>True when this play did not happen: the positions are a model's
+        /// forecast, not an observation. Written by the Python side
+        /// (gridiron_tracking.hindsight); absent from files this project's own
+        /// exporter wrote, where JsonUtility leaves it false — which is correct,
+        /// since those are measured tracking.</summary>
+        public bool simulated;
         public PlayerInfo[] players;
         public FrameData[] frames;
 
@@ -41,27 +47,49 @@ namespace Hindsight.Data
         // false/0/empty, on recorded plays.
         /// <summary>True when this is the model's suggested version of a play, not a recording.</summary>
         public bool suggested;
+        /// <summary>True when the model returned written review without an alternate replay.</summary>
+        public bool reviewOnly;
         /// <summary>First frameId that is the model's prediction; earlier frames are recorded.</summary>
         public int simulationStartFrameId;
         /// <summary>The recorded play's description (description holds the model's reason).</summary>
         public string realPlayDescription;
         public Recommendation recommendation;
+        public ReceiverReview receiverWhatIf;
+        public ScenarioInfo scenario;
 
         // Only on plays tracked from video (GET /video/clips/{name}/tracking). JsonUtility fills
         // a missing object with defaults, so check IsFilm rather than trackingQuality != null.
         /// <summary>The clip's name in the video API; set by VideoPlaySource.</summary>
         public string clipName;
-        /// <summary>False until the clip has what the model needs (a reviewed pass, a full formation).</summary>
+        /// <summary>True when a pass or gated spatial review is available for this clip.</summary>
         public bool analysisReady;
+        /// <summary>pass or spatial: which automatic review is available for this clip.</summary>
+        public string analysisMode;
         /// <summary>Why the model can't review this clip yet, in plain English.</summary>
         public string[] analysisBlockers;
         public TrackingQuality trackingQuality;
+        public SourceVideo sourceVideo;
         /// <summary>The model's caveats on a film review (POST /video/clips/{name}/review).</summary>
         public string[] reviewNotes;
 
         /// <summary>True for a play estimated from video rather than recorded by NGS. Players and
         /// the ball can be missing from frames (off camera); the timeline hides them there.</summary>
         public bool IsFilm => !string.IsNullOrEmpty(clipName) || (trackingQuality != null && trackingQuality.rosterSize > 0);
+    }
+
+    [Serializable] public class SourceVideo {public string url;public double snapSeconds;}
+    [Serializable] public class ScenarioInfo
+    {
+        public string author,kind,title,direction;
+        public long playerNflId;
+        public string[] assumptions;
+    }
+    [Serializable] public class ScenarioOptions
+    {
+        public bool available,passAvailable,runAvailable;
+        public string reason;
+        public PlayerInfo carrier;
+        public PlayerInfo[] receivers;
     }
 
     /// <summary>How much of a video-tracked play was actually seen.</summary>
@@ -95,6 +123,7 @@ namespace Hindsight.Data
         /// <summary>How much more open the recommended receiver was predicted to be, in yards.</summary>
         public float separationAdvantageYards;
         public string caveat;
+        public string method;
     }
 
     /// <summary>Plays the model has a suggested version of (GET /suggested).</summary>
@@ -112,6 +141,8 @@ namespace Hindsight.Data
         public string decision;
         public long targetNflId;
         public string reason;
+        public string caveat;
+        public bool reviewOnly;
     }
 
     [Serializable]
@@ -162,6 +193,22 @@ namespace Hindsight.Data
         public float dir;
         /// <summary>Speed in yards/second.</summary>
         public float s;
+        /// <summary>How this player's orientation was arrived at: measured, from_dir,
+        /// from_velocity, assumed, or authored. Empty on files written before the
+        /// field existed, which are all measured tracking.
+        ///
+        /// It matters because good animation implies good data to a viewer. A body
+        /// angle inferred from a forecast velocity draws exactly as smoothly as one
+        /// the league's tracking system measured, and only this says which it is.</summary>
+        public string oSource;
+        // Optional on legacy NGS files; a status distinguishes an estimate from a sighting.
+        public bool observed;
+        public string trackingStatus;
+        public float positionAgeSeconds;
+        public bool PositionObserved => string.IsNullOrEmpty(trackingStatus) || observed;
+
+        public bool OrientationMeasured =>
+            string.IsNullOrEmpty(oSource) || oSource == "measured";
     }
 
     [Serializable]
@@ -224,5 +271,9 @@ namespace Hindsight.Data
         public int yardsGained;
         public bool touchdown;
         public string description;
+        public string whatIfLabel;
+        public string sourceName;
+        public string sourceId;
+        public string clipLabel;
     }
 }

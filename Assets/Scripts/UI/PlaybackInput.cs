@@ -14,8 +14,6 @@ namespace Hindsight.UI
     ///   R            restart
     ///   N or ]       next play       P or [   previous play
     ///   S            toggle the recorded play and the model's suggested version
-    ///   G            next suggested play     Shift+G   previous suggested play
-    ///   F            switch between the game's plays and film clips
     ///   C            next camera: top-down > broadcast > first person > third person
     ///   Shift+C      previous camera
     ///   ?            keyboard shortcuts (ShortcutsModal handles this one)
@@ -31,10 +29,10 @@ namespace Hindsight.UI
             (new[] { "R" }, "Restart from just before the snap"),
             (new[] { "N", "]" }, "Next play"),
             (new[] { "P", "[" }, "Previous play"),
-            (new[] { "S" }, "Switch between the recorded and suggested play"),
-            (new[] { "G" }, "Next suggested play"),
-            (new[] { "Shift+G" }, "Previous suggested play"),
-            (new[] { "F" }, "Switch between the game's plays and film clips"),
+            (new[] { "S" }, "Show original / suggested play"),
+            (new[] { "L" }, "Open the library"),
+            (new[] { "U" }, "Upload a video"),
+            (new[] { "H" }, "Setup and help"),
             (new[] { "C" }, "Next camera"),
             (new[] { "Shift+C" }, "Previous camera"),
             (new[] { "?" }, "Show or hide these shortcuts"),
@@ -55,6 +53,13 @@ namespace Hindsight.UI
         {
             Keyboard kb = Keyboard.current;
             if (kb == null || playback == null) return;
+            var selected = UnityEngine.EventSystems.EventSystem.current?.currentSelectedGameObject;
+            if (selected != null && selected.GetComponentInParent<TMPro.TMP_InputField>() != null) return;
+            var workspace = FindAnyObjectByType<ReviewWorkspace>();
+            if(kb.lKey.wasPressedThisFrame)workspace?.OpenHome();
+            if(kb.uKey.wasPressedThisFrame)workspace?.OpenUpload();
+            if(kb.hKey.wasPressedThisFrame)workspace?.OpenHelp();
+            if (workspace?.IsNavigationOpen == true) return;
 
             if (kb.spaceKey.wasPressedThisFrame) playback.TogglePlay();
             if (kb.rightArrowKey.wasPressedThisFrame) playback.Step(+1);
@@ -70,9 +75,12 @@ namespace Hindsight.UI
             {
                 if (kb.nKey.wasPressedThisFrame || kb.rightBracketKey.wasPressedThisFrame) loader.Next();
                 if (kb.pKey.wasPressedThisFrame || kb.leftBracketKey.wasPressedThisFrame) loader.Previous();
-                if (kb.sKey.wasPressedThisFrame) loader.ToggleSuggested();
-                if (kb.gKey.wasPressedThisFrame) loader.NextSuggested(kb.shiftKey.isPressed ? -1 : 1);
-                if (kb.fKey.wasPressedThisFrame) loader.ToggleFilm();
+                if (kb.sKey.wasPressedThisFrame)
+                {
+                    if (workspace != null) workspace.ShowCurrentWhatIf();
+                    else loader.TryToggleCurrentWhatIf();
+                }
+
             }
 
             if (cameras != null && kb.cKey.wasPressedThisFrame)

@@ -25,10 +25,10 @@ namespace Hindsight.Cameras
         [SerializeField] float topDownMargin = 4f;
 
         [Header("Broadcast")]
-        [SerializeField] float broadcastFov = 38f;
-        [SerializeField] float broadcastHeight = 24f;
+        [SerializeField] float broadcastFov = 52f;
+        [SerializeField] float broadcastHeight = 25f;
         [Tooltip("Distance behind the near sideline (data y = 0).")]
-        [SerializeField] float broadcastSetback = 22f;
+        [SerializeField] float broadcastSetback = 7f;
         [Tooltip("Field y the camera aims at.")]
         [SerializeField] float broadcastAimY = 22f;
         [SerializeField] float followSmoothTime = 0.35f;
@@ -89,6 +89,7 @@ namespace Hindsight.Cameras
             playback = playbackController;
             playback.PlayChanged += OnPlayChanged;
 
+            CreateBackdrop();
             TopDown = CreateCamera("TopDownCamera");
             TopDown.orthographic = true;
             TopDown.transform.SetPositionAndRotation(
@@ -102,7 +103,7 @@ namespace Hindsight.Cameras
             Follow = CreateCamera("FollowCamera");
             Follow.orthographic = false;
 
-            SetView(View.TopDown);
+            SetView(View.Broadcast);
         }
 
         void OnDestroy()
@@ -135,6 +136,14 @@ namespace Hindsight.Cameras
             Follow.nearClipPlane = view == View.FirstPerson ? 0.05f : 0.3f;
             snap = true;
             if (!IsFollowView) Hide(null);
+            RefreshPlayerLabels();
+        }
+
+        void RefreshPlayerLabels()
+        {
+            if (playback == null) return;
+            // Field-scale labels obscure the action in both close player cameras.
+            foreach (var player in playback.PlayerViews) player.SetLabelsVisible(!IsFollowView);
         }
 
         /// <summary>Pin the follow views to one player, or pass 0 to follow the ball again.</summary>
@@ -150,6 +159,7 @@ namespace Hindsight.Cameras
         {
             // Views are reused between plays, so un-hide before the subject changes under us.
             Hide(null);
+            RefreshPlayerLabels();
             snap = true;
             heading = 90f; // the offense always moves toward +x
             // Keep following the same player if they are in this play too.
@@ -283,12 +293,32 @@ namespace Hindsight.Cameras
 
         float ClampX(float x) => Mathf.Clamp(x, minFollowX, maxFollowX);
 
+        /// <summary>
+        /// Clears the whole window to the background color before the view cameras draw.
+        /// The review workspace shrinks the view cameras to part of the screen (camera.rect),
+        /// and Unity only clears the area a camera covers, so without this the margins are never
+        /// wiped: HUD text drawn there (status, hover text) piles up frame after frame.
+        /// Renders nothing (empty culling mask), first (lowest depth), and isn't tagged
+        /// MainCamera so Camera.main stays the active view.
+        /// </summary>
+        void CreateBackdrop()
+        {
+            var go = new GameObject("BackdropCamera");
+            go.transform.SetParent(transform, false);
+            var cam = go.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = background;
+            cam.cullingMask = 0;
+            cam.depth = -100f;
+            cam.rect = new Rect(0f, 0f, 1f, 1f);
+        }
+
         Camera CreateCamera(string cameraName)
         {
             var go = new GameObject(cameraName) { tag = "MainCamera" };
             go.transform.SetParent(transform, false);
             var cam = go.AddComponent<Camera>();
-            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.clearFlags = CameraClearFlags.Skybox;
             cam.backgroundColor = background;
             cam.nearClipPlane = 0.3f;
             cam.farClipPlane = 300f;

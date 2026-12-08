@@ -224,7 +224,7 @@ namespace Hindsight.UI
 
             foreach (Node q in quarters)
             {
-                string name = QuarterName(plays[q.First].quarter);
+                string name = plays[q.First].quarter<=0?loader.CurrentSourceLabel:QuarterName(plays[q.First].quarter);
                 q.CollapsedText = $"{name}\n<size=70%><color=#{Hex(MutedText)}>{q.Children.Count} drives</color></size>";
                 q.ExpandedText = $"<b>{name}</b>";
                 q.HoverText = $"{name}: {q.Children.Count} drives, {q.Last - q.First + 1} plays";
@@ -235,9 +235,9 @@ namespace Hindsight.UI
                     if (IsFilm(first))
                     {
                         q.CollapsedText = $"{name}\n<size=70%><color=#{Hex(MutedText)}>{count} clips</color></size>";
-                        q.HoverText = $"Plays tracked from game film: {count} clips";
+                        q.HoverText = $"{loader.CurrentSourceLabel}: {count} clips";
                         d.CollapsedText = "Clips";
-                        d.ExpandedText = $"<b>Clips</b>  <color=#{Hex(MutedText)}>estimated from video</color>";
+                        d.ExpandedText = $"<b>{loader.CurrentSourceLabel}</b>  <color=#{Hex(MutedText)}>choose a clip</color>";
                         d.HoverText = $"{count} clips. Positions are estimated from video, not recorded.";
                         continue;
                     }
@@ -280,7 +280,7 @@ namespace Hindsight.UI
 
         Node CreatePlay(RectTransform parent, PlayIndexEntry e, int index)
         {
-            var node = new Node { Kind = Kind.Play, First = index, Last = index, BaseColor = PlayColor(e) };
+            var node = new Node { Kind = Kind.Play, First = index, Last = index, BaseColor = loader.Kind==PlayLoader.SourceKind.ReceiverWhatIf?new Color32(35,58,75,255):PlayColor(e) };
             node.Rect = CreateRect($"Play {e.playId}", parent);
             node.Background = node.Rect.gameObject.AddComponent<Image>();
             node.Background.color = node.BaseColor;
@@ -301,14 +301,17 @@ namespace Hindsight.UI
             node.Label.color = e.touchdown ? new Color32(0x1A, 0x1A, 0x1A, 0xFF) : Color.white;
             if (IsFilm(e))
             {
-                node.Label.text = e.description;
-                node.HoverText = $"Film: {e.description}";
+                node.Label.text = ReviewUi.Safe(e.clipLabel??e.description);
+                node.HoverText = $"{e.sourceName} · {e.clipLabel}";
                 Hook(node);
                 return node;
             }
-            node.Label.text = $"<size=80%>{e.down}&{e.yardsToGo}</size>\n{ResultText(e)}";
+            bool whatIf=loader.Kind==PlayLoader.SourceKind.ReceiverWhatIf;
+            node.Label.text = whatIf
+                ? $"<size=75%>WHAT-IF CASE · {Ordinal(e.down)} & {e.yardsToGo}</size>\n{ReviewUi.Safe(e.whatIfLabel??"Receiver alternative")}\n<size=80%>Actual result: {ActualResultText(e)}</size>"
+                : $"<size=80%>{e.down}&{e.yardsToGo}</size>\n{ResultText(e)}";
 
-            node.HoverText = $"{QuarterName(e.quarter)} {e.gameClock}  {e.possessionTeam} {Ordinal(e.down)} & {e.yardsToGo}  " +
+            node.HoverText = (whatIf?"What-if case: "+ReviewUi.Safe(e.whatIfLabel)+" · Actual result: "+ActualResultText(e)+"\n":"") + $"{QuarterName(e.quarter)} {e.gameClock}  {e.possessionTeam} {Ordinal(e.down)} & {e.yardsToGo}  " +
                              $"<color=#{Hex(MutedText)}>{e.description}</color>";
             Hook(node);
             return node;
@@ -386,10 +389,17 @@ namespace Hindsight.UI
             }
         }
 
+        static string ActualResultText(PlayIndexEntry e)
+        {
+            string result=ResultText(e);
+            return result=="Inc"?"incomplete pass":result=="INT"?"interception":result=="TD"?"touchdown":result+" yd";
+        }
+
         static string ResultText(PlayIndexEntry e)
         {
             if (e.touchdown) return "TD";
             if (e.passResult == "IN") return "INT";
+            if (string.IsNullOrEmpty(e.playType)) return string.IsNullOrEmpty(e.passResult) ? "—" : e.passResult;
             if (e.playType == "pass" && e.passResult == "I") return "Inc";
             return e.yardsGained > 0 ? $"+{e.yardsGained}" : e.yardsGained.ToString();
         }
